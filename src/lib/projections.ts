@@ -9,24 +9,36 @@ export const SCENARIOS = [
 export type ScenarioKey = typeof SCENARIOS[number]["key"];
 
 /** Calculate PMT considering present value (initial investment) */
-export function calcPMT(fv: number, rateAnnual: number, years: number, pv = 0) {
+export function calcPMT(fv: number, rateAnnual: number, years: number, pv = 0, skipLastMonthOfYear = false) {
   const n = years * 12;
   const r = rateAnnual / 12;
   const fvNeeded = fv - pv * Math.pow(1 + r, n);
   if (fvNeeded <= 0) return 0;
+  if (skipLastMonthOfYear) {
+    const annuityFactor = calcFV(1, rateAnnual, years, 0, true);
+    return fvNeeded / annuityFactor;
+  }
   if (r === 0) return fvNeeded / n;
   return (fvNeeded * r) / (Math.pow(1 + r, n) - 1);
 }
 
-export function calcFV(pmt: number, rateAnnual: number, years: number, pv = 0) {
+export function calcFV(pmt: number, rateAnnual: number, years: number, pv = 0, skipLastMonthOfYear = false) {
   const r = rateAnnual / 12;
   const n = years * 12;
+  if (skipLastMonthOfYear) {
+    let balance = pv;
+    for (let month = 1; month <= n; month++) {
+      balance *= 1 + r;
+      if (month % 12 !== 0) balance += pmt;
+    }
+    return balance;
+  }
   const pvGrowth = pv * Math.pow(1 + r, n);
   if (r === 0) return pvGrowth + pmt * n;
   return pvGrowth + pmt * ((Math.pow(1 + r, n) - 1) / r);
 }
 
-export function buildTimeline(pmt: number, rateAnnual: number, years: number, pv = 0) {
+export function buildTimeline(pmt: number, rateAnnual: number, years: number, pv = 0, skipLastMonthOfYear = false) {
   const r = rateAnnual / 12;
   const points: { ano: number; valor: number; investido: number }[] = [];
   let balance = pv;
@@ -35,19 +47,20 @@ export function buildTimeline(pmt: number, rateAnnual: number, years: number, pv
     if (m % 12 === 0) {
       points.push({ ano: m / 12, valor: Math.round(balance), investido: Math.round(totalInvested) });
     }
-    totalInvested += pmt;
-    balance = balance * (1 + r) + pmt;
+    const contribution = skipLastMonthOfYear && (m + 1) % 12 === 0 ? 0 : pmt;
+    totalInvested += contribution;
+    balance = balance * (1 + r) + contribution;
   }
   return points;
 }
 
-export function calcYearsNeeded(fv: number, pmt: number, rateAnnual: number, pv = 0) {
+export function calcYearsNeeded(fv: number, pmt: number, rateAnnual: number, pv = 0, skipLastMonthOfYear = false) {
   if (pmt <= 0 && pv <= 0) return Infinity;
   const r = rateAnnual / 12;
   const target = fv;
   if (r === 0) {
     if (pmt <= 0) return Infinity;
-    return Math.max(0, (target - pv) / pmt / 12);
+    if (!skipLastMonthOfYear) return Math.max(0, (target - pv) / pmt / 12);
   }
   // Iterative approach for accuracy with PV
   if (pv > 0 || pmt > 0) {
@@ -55,7 +68,8 @@ export function calcYearsNeeded(fv: number, pmt: number, rateAnnual: number, pv 
     let months = 0;
     const maxMonths = 100 * 12;
     while (balance < target && months < maxMonths) {
-      balance = balance * (1 + r) + pmt;
+      const contribution = skipLastMonthOfYear && (months + 1) % 12 === 0 ? 0 : pmt;
+      balance = balance * (1 + r) + contribution;
       months++;
     }
     return months >= maxMonths ? Infinity : months / 12;
@@ -111,24 +125,23 @@ export function buildScenarios(
     let effectiveYears = anos;
     if (delayStart) effectiveYears = Math.max(0.5, anos - 2);
 
-    let pmt = calcPMT(valor, s.rate, effectiveYears, valorInicial);
-
-    if (skipMonths) pmt = pmt * 12 / 11;
+    const pmt = calcPMT(valor, s.rate, effectiveYears, valorInicial, skipMonths);
 
     const basePmt = pmt;
     let finalValue = valor;
-    let actualPmt = pmt;
+    const actualPmt = reducedContrib ? pmt * 0.8 : pmt;
 
     if (reducedContrib) {
-      actualPmt = pmt * 0.8;
-      finalValue = calcFV(actualPmt, s.rate, effectiveYears, valorInicial);
+      finalValue = calcFV(actualPmt, s.rate, effectiveYears, valorInicial, skipMonths);
     }
 
-    const timeline = buildTimeline(actualPmt, s.rate, effectiveYears, valorInicial);
-    const totalInvested = valorInicial + actualPmt * effectiveYears * 12;
+    const timeline = buildTimeline(actualPmt, s.rate, effectiveYears, valorInicial, skipMonths);
+    const totalMonths = effectiveYears * 12;
+    const contributionMonths = skipMonths ? totalMonths - Math.floor(totalMonths / 12) : totalMonths;
+    const totalInvested = valorInicial + actualPmt * contributionMonths;
     const totalRendimento = finalValue - totalInvested;
     const pctRendimento = finalValue > 0 ? (totalRendimento / finalValue) * 100 : 0;
-    const yearsNeeded = calcYearsNeeded(valor, actualPmt, s.rate, valorInicial);
+    const yearsNeeded = calcYearsNeeded(valor, actualPmt, s.rate, valorInicial, skipMonths);
 
     return {
       ...s,
@@ -157,8 +170,8 @@ export function getRecommendedScenario(scenarios: ScenarioResult[], aporteManual
     const mod = scenarios.find(s => s.key === "moderado")!;
     const con = scenarios.find(s => s.key === "conservador")!;
 
-    if (aporteManual >= mod.pmt * 0.9) return "moderado";
     if (aporteManual >= con.pmt * 0.9) return "conservador";
+    if (aporteManual >= mod.pmt * 0.9) return "moderado";
     return "moderado";
   }
 

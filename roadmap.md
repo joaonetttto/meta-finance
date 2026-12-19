@@ -7,3 +7,4 @@
 - [x] Persistir e restaurar o capital inicial nas projeções salvas.
 - [x] Bloquear novas projeções salvas no plano gratuito também no banco.
 - [x] Reescrever o README e revisar as descrições públicas do projeto.
+- [x] Modelar o mês sem aporte e corrigir a recomendação de cenário com aporte manual.

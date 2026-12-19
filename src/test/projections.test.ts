@@ -93,6 +93,75 @@ describe("calcYearsNeeded", () => {
   });
 });
 
+describe("skipLastMonthOfYear", () => {
+  it("calcFV(calcPMT(..., true)) ≈ fv com e sem capital inicial, inclusive com taxa zero", () => {
+    const cases = [
+      { rate: 0.07, pv: 0 },
+      { rate: 0.1, pv: 20_000 },
+      { rate: 0, pv: 0 },
+    ];
+
+    for (const { rate, pv } of cases) {
+      const fv = 100_000;
+      const years = 10;
+      const pmt = calcPMT(fv, rate, years, pv, true);
+      expect(calcFV(pmt, rate, years, pv, true)).toBeCloseTo(fv, 2);
+    }
+  });
+
+  it("o último ponto de buildTimeline com skip ≈ fv", () => {
+    const fv = 100_000;
+    const rate = 0.07;
+    const years = 10;
+    const pv = 10_000;
+    const pmt = calcPMT(fv, rate, years, pv, true);
+    const timeline = buildTimeline(pmt, rate, years, pv, true);
+    expect(Math.abs(timeline[timeline.length - 1].valor - fv)).toBeLessThanOrEqual(1);
+  });
+
+  it("calcYearsNeeded com skip ≈ years quando pmt = calcPMT com skip", () => {
+    const fv = 100_000;
+    const rate = 0.07;
+    const years = 10;
+    const pv = 10_000;
+    const pmt = calcPMT(fv, rate, years, pv, true);
+    const needed = calcYearsNeeded(fv, pmt, rate, pv, true);
+    expect(Math.abs(needed - years)).toBeLessThanOrEqual(1 / 12 + 1e-9);
+  });
+
+  it("totalInvested conta somente os 11 aportes de cada ano", () => {
+    const anos = 10;
+    const valorInicial = 5_000;
+    const scenarios = buildScenarios(100_000, anos, 0, false, true, false, valorInicial);
+
+    for (const scenario of scenarios) {
+      expect(scenario.totalInvested).toBeCloseTo(valorInicial + scenario.pmt * 11 * anos, 8);
+    }
+  });
+
+  it("o pmt com skip é maior que sem skip e menor que o antigo ajuste de 12/11", () => {
+    const semSkip = buildScenarios(100_000, 10, 0, false, false, false, 0);
+    const comSkip = buildScenarios(100_000, 10, 0, false, true, false, 0);
+
+    comSkip.forEach((scenario, index) => {
+      const pmtSemSkip = semSkip[index].pmt;
+      expect(scenario.pmt).toBeGreaterThan(pmtSemSkip);
+      expect(scenario.pmt).toBeLessThan((pmtSemSkip * 12) / 11);
+    });
+  });
+
+  it("reducedContrib usa calcFV com a mesma regra de skip", () => {
+    const valorInicial = 5_000;
+    const scenarios = buildScenarios(100_000, 10, 0, false, true, true, valorInicial);
+
+    for (const scenario of scenarios) {
+      const expected = calcFV(scenario.pmt, scenario.rate, scenario.effectiveYears, valorInicial, true);
+      expect(scenario.finalValue).toBeCloseTo(expected, 8);
+      expect(scenario.finalValue).toBeLessThan(100_000);
+    }
+  });
+});
+
 describe("buildScenarios", () => {
   it("scenario without reduction ends with finalValue equal to the goal", () => {
     const valor = 100_000;
@@ -135,11 +204,21 @@ describe("getRecommendedScenario", () => {
     expect(getRecommendedScenario(base(11), 0, 11)).toBe("agressivo");
   });
 
-  it("aporte >= 90% of moderado pmt → moderado", () => {
+  it("aporte suficiente para o conservador → conservador", () => {
+    const anos = 10;
+    const scenarios = base(anos);
+    const con = scenarios.find((s) => s.key === "conservador")!;
+    const aporte = con.pmt * 0.95;
+    expect(getRecommendedScenario(base(anos, aporte), aporte, anos)).toBe("conservador");
+  });
+
+  it("aporte suficiente somente para o moderado → moderado", () => {
     const anos = 10;
     const scenarios = base(anos);
     const mod = scenarios.find((s) => s.key === "moderado")!;
+    const con = scenarios.find((s) => s.key === "conservador")!;
     const aporte = mod.pmt * 0.95;
+    expect(aporte).toBeLessThan(con.pmt * 0.9);
     expect(getRecommendedScenario(base(anos, aporte), aporte, anos)).toBe("moderado");
   });
 
